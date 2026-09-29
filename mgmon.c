@@ -149,6 +149,8 @@ void do_frename(void);
 void do_debug(void);
 void do_putsector(void);
 void do_exec(void);
+/* From sim00.c - independent MC6800 simulator, see that file's header */
+void do_sim00(void);
 void dispatch(int funktion);
 /* Terminal raw mode */
 static void term_raw(void);
@@ -165,7 +167,7 @@ struct   comtype
 
 
 
-#define MAXCOMMAND  41
+#define MAXCOMMAND  42
 struct comtype  commands[MAXCOMMAND]=
                   {
                     {"list",1},      {"info",2},
@@ -188,7 +190,7 @@ struct comtype  commands[MAXCOMMAND]=
                     {"s1save",35},    {"flexinject",36},
                     {"fdelete",37},   {"frename",38},
                     {"debug",39},     {"putsector",40},
-                    {"exec",41}
+                    {"exec",41},      {"sim00",42}
                   };
 
 int16 pos;
@@ -412,6 +414,8 @@ void dispatch(int funktion)
       case 40:   do_putsector();
                  break;
       case 41:   do_exec();
+                 break;
+      case 42:   do_sim00();
                  break;
       }
 }
@@ -4896,14 +4900,31 @@ void do_help(void )
     return;
   }
 
+  if (strcmp(topic, "6800") == 0)
+  {
+    prtmsg("MC6800 simulator (sim00.c) - a second, independent CPU core:\n");
+    prtmsg("  sim00  [addr]                - run a 6800 program from current PC, or [addr]\n");
+    prtmsg("    (prints \"Running from XXXX\" when [addr] is given; ESC breaks a running program)\n");
+    prtmsg("    honors the same mode s/r/i/p/q/g switches as run - see mode h\n");
+    prtmsg("    mode r during sim00 shows 6800 registers (A B X SP PC CC/HINZVC), never 6809 ones\n");
+    prtmsg("Registers: A/B (no combined D), X (no Y/U), SP, PC, CC (H I N Z V C flags)\n");
+    prtmsg("Full real 6800 instruction set. Not implemented: SWI, RTI, WAI (no interrupt\n");
+    prtmsg("  source/vector table to make them meaningful - same reasoning as 6809's own\n");
+    prtmsg("  SWI/RTI/CWAI/SYNC gaps, see help 6809). No 6800-side host-I/O pseudo-ops\n");
+    prtmsg("  (no save/load/prtacc here) - a real 6800 has no such thing either.\n");
+    prtmsg("There is no separate reg00/set00/dis00/ass00 command - inspect 6800 state via\n");
+    prtmsg("  mode s + mode r while sim00 is running (see above).\n");
+    return;
+  }
+
   if (topic[0] != 0)
   {
-    prtmsg("Unknown help topic. Try: help s1 | help flex | help 6809\n");
+    prtmsg("Unknown help topic. Try: help s1 | help flex | help 6809 | help 6800\n");
     return;
   }
 
   prtmsg("Commands (all can be abbreviated, e.g. l.1000 = list 1000):\n");
-  prtmsg("Topics: help s1 | help flex | help 6809\n");
+  prtmsg("Topics: help s1 | help flex | help 6809 | help 6800\n");
   prtmsg("\n");
   prtmsg("Memory commands:\n");
   prtmsg("  list   <start> [end] [width] - hex+ASCII dump of memory\n");
@@ -4971,6 +4992,10 @@ void do_help(void )
   prtmsg("    X=filename (dot ok, ends at first byte < $21), Y/U=start/end for save,\n");
   prtmsg("    Y=start for load (Y ends at last byte read) - not the monitor commands above\n");
   prtmsg("  prtacc, getacc, break, delay1ms, sensekey (asm mnemonics) - other host I/O ops\n");
+  prtmsg("\n");
+  prtmsg("MC6800 simulator (help 6800 for details) - a second, independent CPU core:\n");
+  prtmsg("  sim00  [addr]                - run a 6800 program (same semantics as run above)\n");
+  prtmsg("    mode r during sim00 shows 6800 registers (A B X SP PC CC), never 6809 ones\n");
   prtmsg("\n");
   prtmsg("Program info:\n");
   prtmsg("  info                         - list all available commands\n");

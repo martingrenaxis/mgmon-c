@@ -175,6 +175,45 @@ needed a `W` register anyway):
   implementation, not the informal Hitachi documentation floating around
   online - that document actually gets `DIVD`'s register placement wrong.
 
+### MC6800 simulator (sim00)
+
+A second, completely independent CPU core (`sim00.c`), not a mode flag on
+the 6809 simulator above - the two chips have different registers and a
+different opcode map, so keeping them as separate files sharing only the
+`mem[]` array was simpler to get right than threading conditionals through
+one interpreter. `sim09.c`/`asm09.c` are untouched by this - there's no
+6800-side assembler or disassembler command, just the simulator itself.
+
+| Command | Syntax | What it does |
+|---|---|---|
+| `sim00` | `sim00 [addr]` | Run a 6800 program from the current PC, or from `[addr]` if given (same semantics as `run` above: prints `Running from XXXX`, ESC breaks a running program, honors the same `mode s/r/i/p/q/g` switches). |
+
+Registers: `A`/`B` (no combined `D`), `X` (the only index register - no
+`Y`/`U`), `SP`, `PC`, `CC` (flags `H I N Z V C`). When `mode r` is on
+during `sim00`, the register-trace line shows these 6800 registers -
+never the 6809 ones, and vice versa for `run`.
+
+Implements the real MC6800 instruction set (all defined opcodes, addressing
+modes, and flag behavior, verified against the standard opcode decoding
+table rather than written from memory). **Not implemented:** `SWI`, `RTI`,
+`WAI` - same reasoning as the 6809 core's own `SWI`/`RTI`/`CWAI`/`SYNC`
+gaps above: none of them do anything meaningful without a real interrupt
+source or vector table. There are also no 6800-side host-I/O pseudo-ops
+(no `save`/`load`/`prtacc` equivalents for the 6800) - those were 6809-
+specific additions on top of the base monitor, not part of the real 6800
+ISA, and a genuinely bare 6800 program has no way to talk to the host
+either, which is the faithful behavior here.
+
+There's no separate `reg00`/`set00`/`dis00`/`ass00` command - inspect
+6800 state via `mode s` + `mode r` while `sim00` is running.
+
+*(A naming note, in case you ever add another CPU: this monitor's command
+matcher matches by prefix in array order with no word-boundary check, so
+a new command name can never start with the literal letters of an earlier
+one - `run00` collides with `run` the same way `save2` would collide with
+`save`, per the warning in this repo's own CLAUDE.md. That's why this is
+called `sim00`, not `run00`.)*
+
 ### Program info
 
 | Command | Syntax | What it does |
@@ -220,6 +259,7 @@ across sessions to `.mgmoncommands`):
 |---|---|
 | `mgmon.c` | The monitor shell: command dispatch, line editor/history, memory/file commands, FLEX disk-image support, serial terminal, `help`. |
 | `sim09.c` | The 6809 (+ a few 6309 opcodes) instruction interpreter. |
+| `sim00.c` | An independent MC6800 instruction interpreter, used by `sim00`. |
 | `asm09.c` | The one-line assembler used by `ass`. |
 | `dis09.c` | The disassembler used by `dis`. |
 | `mgmon.h`, `typedef.h`, `asm09.h` | Shared declarations and type aliases. |

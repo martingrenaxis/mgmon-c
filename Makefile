@@ -5,7 +5,7 @@
 CC      = gcc
 CFLAGS  = -std=c99 -Wall -Wextra -Wpedantic
 
-SRCS    = mgmon.c asm09.c dis09.c sim09.c
+SRCS    = mgmon.c asm09.c dis09.c sim09.c sim00.c
 TARGET  = mgmon
 
 $(TARGET): $(SRCS)
