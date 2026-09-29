@@ -20,11 +20,22 @@
  * documented in "help" as known limitations): none of them have a
  * meaningful effect without a real interrupt source or vector table, so
  * they print a message and are otherwise a no-op rather than pretending
- * to do something. There are also no 6800-side host-I/O pseudo-ops (no
- * "save"/"load"/"prtacc" equivalents) - those were 6809-specific
- * additions on top of the base monitor, not part of the real 6800 ISA,
- * and weren't asked for here; a genuinely bare 6800 program has no way
- * to talk to the host either, which is the faithful behavior.
+ * to do something.
+ *
+ * Also implements the same family of host-I/O pseudo-ops as sim09.c's
+ * 6809 core (prtacc/getacc/break/delay1ms/sensekey/save/load), reusing
+ * illegal 6800 opcode slots the same way sim09.c reuses illegal 6809
+ * ones. Where a 6809 slot happens to be undefined on the 6800 too
+ * (getacc/break/sensekey/save/load), the SAME opcode byte is reused for
+ * the same pseudo-op, for memorability. Where it collides with a real
+ * 6800 instruction (6809's prtacc=$01 is 6800 NOP; 6809's delay1ms=$0B
+ * is 6800 SEV), a different free slot is used instead - see the opcode
+ * table below for exact values, and note the register convention for
+ * "save" also had to change: the 6809 version spreads filename/start/end
+ * across X/Y/U, but the 6800 only has X and A:B (no second or third
+ * 16-bit register), so 6800's "save" carries its end address as two
+ * bytes embedded right after the opcode instead of in a register - see
+ * pseudo00_save() below and "help 6800" for the exact encoding.
  *
  * September 2026.
  */
@@ -32,12 +43,14 @@
 #include "typedef.h"
 #include "mgmon.h"
 #include <stdio.h>
+#include <unistd.h>
 
 /* From mgmon.c */
 void prtmsg(char *s);
 void prtchr(char ch);
 char getchr(void);
 int  check_esc(void);
+int  sensekey(void);
 void term_set_icrnl(int on);
 void prtadr(int32 adr);
 int  ignblk(void);
@@ -80,10 +93,10 @@ enum { M00_NONE = 0, M00_INH, M00_IMM8, M00_IMM16, M00_DIR, M00_IDX, M00_EXT, M0
  */
 
 static const char *mnem00[256] = {
-/* $00 */ "",     "nop",  "",     "",     "",     "",     "tap",  "tpa",
+/* $00 */ "",     "nop",  "getacc","prtacc","delay1ms","break","tap","tpa",
 /* $08 */ "inx",  "dex",  "clv",  "sev",  "clc",  "sec",  "cli",  "sei",
-/* $10 */ "sba",  "cba",  "",     "",     "",     "",     "tab",  "tba",
-/* $18 */ "",     "daa",  "",     "aba",  "",     "",     "",     "",
+/* $10 */ "sba",  "cba",  "",     "",     "sensekey","load","tab","tba",
+/* $18 */ "save", "daa",  "",     "aba",  "",     "",     "",     "",
 /* $20 */ "bra",  "",     "bhi",  "bls",  "bcc",  "bcs",  "bne",  "beq",
 /* $28 */ "bvc",  "bvs",  "bpl",  "bmi",  "bge",  "blt",  "bgt",  "ble",
 /* $30 */ "tsx",  "ins",  "pula", "pulb", "des",  "txs",  "psha", "pshb",
@@ -115,10 +128,10 @@ static const char *mnem00[256] = {
 };
 
 static const byte mode00[256] = {
-/* $00 */ M00_NONE, M00_INH, M00_NONE, M00_NONE, M00_NONE, M00_NONE, M00_INH, M00_INH,
+/* $00 */ M00_NONE, M00_INH, M00_INH,  M00_INH,  M00_INH,  M00_INH,  M00_INH, M00_INH,
 /* $08 */ M00_INH,  M00_INH, M00_INH,  M00_INH,  M00_INH,  M00_INH,  M00_INH, M00_INH,
-/* $10 */ M00_INH,  M00_INH, M00_NONE, M00_NONE, M00_NONE, M00_NONE, M00_INH, M00_INH,
-/* $18 */ M00_NONE, M00_INH, M00_NONE, M00_INH,  M00_NONE, M00_NONE, M00_NONE, M00_NONE,
+/* $10 */ M00_INH,  M00_INH, M00_NONE, M00_NONE, M00_INH,  M00_INH,  M00_INH, M00_INH,
+/* $18 */ M00_EXT,  M00_INH, M00_NONE, M00_INH,  M00_NONE, M00_NONE, M00_NONE, M00_NONE,
 /* $20 */ M00_REL,  M00_NONE, M00_REL, M00_REL,  M00_REL,  M00_REL,  M00_REL, M00_REL,
 /* $28 */ M00_REL,  M00_REL, M00_REL,  M00_REL,  M00_REL,  M00_REL,  M00_REL, M00_REL,
 /* $30 */ M00_INH,  M00_INH, M00_INH,  M00_INH,  M00_INH,  M00_INH,  M00_INH, M00_INH,
@@ -454,14 +467,126 @@ static byte pack_cc(void)
 }
 
 /* ------------------------------------------------------------------ */
-/* Instruction dispatch.                                              */
+/* Host-I/O pseudo-ops - see the file header comment for which opcode  */
+/* each one lives at and why, and how "save" differs from the 6809     */
+/* version (register-starved 6800 needs one inline operand it doesn't  */
+/* need on the 6809). Own adm3a_state00/adm3a_row00, reset each time   */
+/* do_sim00() is entered below - deliberately not shared with sim09.c's */
+/* private adm3a_state/adm3a_row, even though both end up calling the  */
+/* same adm3a_putc() utility (that function is explicitly designed for */
+/* multiple independent callers - see its comment in mgmon.h).         */
 /* ------------------------------------------------------------------ */
 
-static void step00(byte op)
+static int adm3a_state00;
+static int adm3a_row00;
+
+#define PSEUDO00_FNAME_MAX 32
+
+static int pseudo00_getfname(char *buf)
+{
+    int i;
+    unint16 a = x00;
+
+    for (i = 0; i < PSEUDO00_FNAME_MAX - 1 && mem[a] >= 0x21; i++, a++)
+        buf[i] = (char)mem[a];
+    buf[i] = '\0';
+    return i;
+}
+
+/* save ($18): X=filename, A:B=start address (inclusive). Unlike the
+   6809 version, the end address can't come from a third register (the
+   6800 only has X and A:B) - it is instead two bytes embedded directly
+   after the opcode, exactly like an extended-addressing operand, and
+   step00() below always consumes them via fetch16() before calling
+   this, so pc00 stays correctly synced even on an error path. */
+
+static void pseudo00_save(unint16 end)
+{
+    char fname[PSEUDO00_FNAME_MAX];
+    FILE *f;
+    unint16 start;
+    unint32 len, i;
+
+    if (pseudo00_getfname(fname) == 0)
+    {
+        prtmsg("save: empty filename\n");
+        return;
+    }
+    start = (unint16)(((unint16)a00 << 8) | b00);
+    f = fopen(fname, "wb");
+    if (f == NULL)
+    {
+        prtmsg("save: can't create ");
+        prtmsg(fname);
+        prtmsg("\n");
+        return;
+    }
+    len = (end >= start) ? ((unint32)end - start + 1) : 0;
+    for (i = 0; i < len; i++)
+        fputc(mem[(unint16)(start + i)], f);
+    fclose(f);
+}
+
+/* load ($15): X=filename, A:B=start address. Reads the whole file into
+   memory from there, then leaves A:B pointing at the last byte written
+   (unchanged if the file was empty) - the 6809 version does the same
+   with Y instead of A:B, again just following what registers the 6800
+   actually has. */
+
+static void pseudo00_load(void)
+{
+    char fname[PSEUDO00_FNAME_MAX];
+    FILE *f;
+    int ch, got;
+    unint16 a;
+
+    if (pseudo00_getfname(fname) == 0)
+    {
+        prtmsg("load: empty filename\n");
+        return;
+    }
+    f = fopen(fname, "rb");
+    if (f == NULL)
+    {
+        prtmsg("load: can't open ");
+        prtmsg(fname);
+        prtmsg("\n");
+        return;
+    }
+    a = (unint16)(((unint16)a00 << 8) | b00);
+    got = 0;
+    while ((ch = fgetc(f)) != EOF)
+    {
+        mem[a] = (byte)ch;
+        got = 1;
+        a++;
+    }
+    fclose(f);
+    if (got)
+    {
+        a--;
+        a00 = (byte)(a >> 8);
+        b00 = (byte)(a & 0xFF);
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* Instruction dispatch. Returns 1 when the "break" pseudo-op fires    */
+/* (do_sim00() below should stop the run loop), 0 otherwise.           */
+/* ------------------------------------------------------------------ */
+
+static int step00(byte op)
 {
     switch (op)
     {
         /* $00-$1F: inherent misc */
+        case 0x02: a00 = (byte)getchr(); break;               /* getacc */
+        case 0x03: adm3a_putc(&adm3a_state00, &adm3a_row00, (unsigned char)a00); break; /* prtacc */
+        case 0x04: usleep(1000); break;                        /* delay1ms */
+        case 0x05: return 1;                                   /* break: stop the running program */
+        case 0x14: a00 = (byte)sensekey(); break;              /* sensekey: key code, or 0 if none waiting */
+        case 0x15: pseudo00_load(); break;                     /* load */
+        case 0x18: { unint16 end = fetch16(); pseudo00_save(end); } break; /* save */
         case 0x01: break;                                  /* nop */
         case 0x06: {                                        /* tap */
             byte v = a00;
@@ -717,6 +842,7 @@ static void step00(byte op)
 
         default: prtmsg("Undefined instruction\n"); break;
     }
+    return 0;
 }
 
 /* ------------------------------------------------------------------ */
@@ -783,6 +909,12 @@ void do_sim00(void)
         prtmsg("\n");
     }
 
+    /* Fresh ADM3A parser state each time sim00 is entered, same as
+       sim09.c's do_run() does for its own state - see the "prtacc"
+       pseudo-op above. */
+    adm3a_state00 = ADM3A_NORMAL;
+    adm3a_row00 = 0;
+
     term_set_icrnl(0);
 
     while (!stop)
@@ -819,7 +951,8 @@ void do_sim00(void)
         if (!stop)
         {
             byte op = mem[pc00++];
-            step00(op);
+            if (step00(op))
+                stop = 1;
         }
 
         if (mode_p && pc00 == break_pc)

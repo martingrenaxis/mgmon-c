@@ -4910,10 +4910,33 @@ void do_help(void )
     prtmsg("Registers: A/B (no combined D), X (no Y/U), SP, PC, CC (H I N Z V C flags)\n");
     prtmsg("Full real 6800 instruction set. Not implemented: SWI, RTI, WAI (no interrupt\n");
     prtmsg("  source/vector table to make them meaningful - same reasoning as 6809's own\n");
-    prtmsg("  SWI/RTI/CWAI/SYNC gaps, see help 6809). No 6800-side host-I/O pseudo-ops\n");
-    prtmsg("  (no save/load/prtacc here) - a real 6800 has no such thing either.\n");
+    prtmsg("  SWI/RTI/CWAI/SYNC gaps, see help 6809).\n");
     prtmsg("There is no separate reg00/set00/dis00/ass00 command - inspect 6800 state via\n");
     prtmsg("  mode s + mode r while sim00 is running (see above).\n");
+    prtmsg("\n");
+    prtmsg("6800 host-I/O pseudo-ops - same idea as the 6809's (help 6809), reusing illegal\n");
+    prtmsg("6800 opcode slots. Where a 6809 slot is ALSO illegal on the 6800, the same byte\n");
+    prtmsg("is reused (getacc/break/sensekey/save/load below); where it collides with a real\n");
+    prtmsg("6800 instruction (6809's prtacc=$01 is 6800 NOP, delay1ms=$0B is 6800 SEV), a\n");
+    prtmsg("different free byte is used instead - the two simulators do NOT share opcode\n");
+    prtmsg("numbers for prtacc/delay1ms, only the mnemonic and behavior:\n");
+    prtmsg("  opcode  mnemonic   6809 opcode   what it does\n");
+    prtmsg("  $02     getacc     $02 (same)    A = one character read from console (blocking)\n");
+    prtmsg("  $03     prtacc     $01 (DIFFERS) print A to the console\n");
+    prtmsg("  $04     delay1ms   $0B (DIFFERS) delay about 1 millisecond\n");
+    prtmsg("  $05     break      $05 (same)    stop the running program\n");
+    prtmsg("  $14     sensekey   $14 (same)    A = non-blocking key code, or 0 if none waiting\n");
+    prtmsg("  $15     load       $15 (same)    load a host file into memory - see below\n");
+    prtmsg("  $18     save       $18 (same)    save memory to a host file - see below\n");
+    prtmsg("\n");
+    prtmsg("save/load's REGISTER CONVENTION also differs from the 6809, not just the opcode:\n");
+    prtmsg("the 6809 has X/Y/U free for filename/start/end; the 6800 only has X and A:B, one\n");
+    prtmsg("16-bit pair short of what save needs, so:\n");
+    prtmsg("  load: X=filename (dot ok, ends at first byte < $21), A:B=start address.\n");
+    prtmsg("        Reads the whole file in; A:B ends up pointing at the last byte written.\n");
+    prtmsg("  save: X=filename, A:B=start address (inclusive), and the end address (inclusive)\n");
+    prtmsg("        is NOT in a register - it's two bytes embedded right after the opcode,\n");
+    prtmsg("        like an extended-addressing operand, making save a 3-byte instruction.\n");
     return;
   }
 

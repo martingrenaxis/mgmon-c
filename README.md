@@ -198,14 +198,43 @@ modes, and flag behavior, verified against the standard opcode decoding
 table rather than written from memory). **Not implemented:** `SWI`, `RTI`,
 `WAI` - same reasoning as the 6809 core's own `SWI`/`RTI`/`CWAI`/`SYNC`
 gaps above: none of them do anything meaningful without a real interrupt
-source or vector table. There are also no 6800-side host-I/O pseudo-ops
-(no `save`/`load`/`prtacc` equivalents for the 6800) - those were 6809-
-specific additions on top of the base monitor, not part of the real 6800
-ISA, and a genuinely bare 6800 program has no way to talk to the host
-either, which is the faithful behavior here.
+source or vector table.
 
 There's no separate `reg00`/`set00`/`dis00`/`ass00` command - inspect
 6800 state via `mode s` + `mode r` while `sim00` is running.
+
+#### 6800 host-I/O pseudo-ops
+
+Same idea as the 6809's pseudo-ops above (illegal opcode slots repurposed
+for talking to the host), but **not** always the same opcode byte - where
+a 6809 slot happens to be illegal on the 6800 too, the same byte is
+reused for memorability; where it collides with a real 6800 instruction,
+a different free slot had to be picked instead. Only the mnemonic and
+behavior are shared for those two, never the opcode number:
+
+| Opcode | Mnemonic | 6809 opcode | What it does |
+|---|---|---|---|
+| `$02` | `getacc` | `$02` (same) | `A` = one character read from the console (blocking). |
+| `$03` | `prtacc` | `$01` (**differs**) | Print `A` to the console. `$01` is 6800 `NOP`, so it can't be reused. |
+| `$04` | `delay1ms` | `$0B` (**differs**) | Delay about 1 millisecond. `$0B` is 6800 `SEV`, so it can't be reused. |
+| `$05` | `break` | `$05` (same) | Stop the running program. |
+| `$14` | `sensekey` | `$14` (same) | `A` = non-blocking key code, or 0 if none waiting. |
+| `$15` | `load` | `$15` (same) | Load a host file into memory - register convention differs, see below. |
+| `$18` | `save` | `$18` (same) | Save memory to a host file - register convention differs, see below. |
+
+**`save`/`load`'s register convention also differs from the 6809 - not
+just the opcode.** The 6809 has `X`/`Y`/`U` free to carry filename/start/
+end; the 6800 only has `X` and `A:B` (no second or third 16-bit
+register), one pair short of what `save` needs three of. So:
+
+- **`load`**: `X` = filename (dot ok, ends at the first byte `< $21`),
+  `A:B` = start address. Reads the whole file in; `A:B` ends up pointing
+  at the last byte written (unchanged if the file was empty).
+- **`save`**: `X` = filename, `A:B` = start address (inclusive) - and the
+  end address (inclusive) is **not** in a register at all. It's two bytes
+  embedded directly after the opcode, exactly like an extended-addressing
+  operand, making `save` a 3-byte instruction on the 6800 (`$18 hi lo`)
+  versus a plain 1-byte opcode on the 6809.
 
 *(A naming note, in case you ever add another CPU: this monitor's command
 matcher matches by prefix in array order with no word-boundary check, so
