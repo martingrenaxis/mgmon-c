@@ -142,6 +142,11 @@ work below - **not** the monitor's own `load`/`save` commands from the
 Files section above, which do the same kind of thing but are typed at the
 `Mgmon>` prompt instead of executed by a simulated program.
 
+The MC6800 core further down has the same seven pseudo-ops, but not
+always at the same opcode, and with a different register convention for
+`save`/`load` - see [6800 host-I/O pseudo-ops](#6800-host-io-pseudo-ops)
+below for exactly how and why they differ.
+
 | Command | Syntax | What it does |
 |---|---|---|
 | `reg` | `reg` | Show all registers. |

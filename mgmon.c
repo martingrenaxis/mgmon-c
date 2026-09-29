@@ -4893,10 +4893,22 @@ void do_help(void )
     prtmsg("\n");
     prtmsg("6309 extras (a few opcodes only, not a full 6309):\n");
     prtmsg("  divd, divq                   - signed 16/8-bit, 32/16-bit divide (asm/dis/sim)\n");
-    prtmsg("  save, load (asm mnemonics)   - CPU-level host file I/O, opcodes $18/$15:\n");
-    prtmsg("    X=filename (dot ok, ends at first byte < $21), Y/U=start/end for save,\n");
-    prtmsg("    Y=start for load (Y ends at last byte read) - not the monitor commands above\n");
-    prtmsg("  prtacc, getacc, break, delay1ms, sensekey (asm mnemonics) - other host I/O ops\n");
+    prtmsg("\n");
+    prtmsg("6809 host-I/O pseudo-ops (asm mnemonics; illegal opcode slots, not real 6809/\n");
+    prtmsg("6309 instructions - a simulated program uses them to talk to the host machine).\n");
+    prtmsg("See help 6800 for the 6800 core's own versions of these, at different opcodes:\n");
+    prtmsg("  opcode  mnemonic    what it does\n");
+    prtmsg("  $01     prtacc      print A to the console\n");
+    prtmsg("  $02     getacc      A = one character read from console (blocking)\n");
+    prtmsg("  $05     break       stop the running program\n");
+    prtmsg("  $0B     delay1ms    delay about 1 millisecond\n");
+    prtmsg("  $14     sensekey    A = non-blocking key code, or 0 if none waiting\n");
+    prtmsg("  $15     load        load a host file into memory - see below\n");
+    prtmsg("  $18     save        save memory to a host file - see below\n");
+    prtmsg("  load: X=filename (dot ok, ends at first byte < $21), Y=start address.\n");
+    prtmsg("    Reads the whole file in; Y ends up pointing at the last byte written.\n");
+    prtmsg("  save: X=filename, Y=start address, U=end address (inclusive).\n");
+    prtmsg("  (these are NOT the monitor's own load/save commands from the File section)\n");
     return;
   }
 
@@ -5011,10 +5023,9 @@ void do_help(void )
   prtmsg("\n");
   prtmsg("6309 extras (a few opcodes only, not a full 6309):\n");
   prtmsg("  divd, divq                   - signed 16/8-bit, 32/16-bit divide (asm/dis/sim)\n");
-  prtmsg("  save, load (asm mnemonics)   - CPU-level host file I/O, opcodes $18/$15:\n");
-  prtmsg("    X=filename (dot ok, ends at first byte < $21), Y/U=start/end for save,\n");
-  prtmsg("    Y=start for load (Y ends at last byte read) - not the monitor commands above\n");
-  prtmsg("  prtacc, getacc, break, delay1ms, sensekey (asm mnemonics) - other host I/O ops\n");
+  prtmsg("\n");
+  prtmsg("6809 host-I/O pseudo-ops (help 6809 for the full opcode table):\n");
+  prtmsg("  prtacc, getacc, break, delay1ms, sensekey, save, load (asm mnemonics)\n");
   prtmsg("\n");
   prtmsg("MC6800 simulator (help 6800 for details) - a second, independent CPU core:\n");
   prtmsg("  sim00  [addr]                - run a 6800 program (same semantics as run above)\n");
