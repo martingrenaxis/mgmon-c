@@ -258,13 +258,14 @@ called `sim00`, not `run00`.)*
 | `sys` | `sys <shell command>` | Execute a shell command (temporarily restores cooked terminal mode). |
 | `exit` | `exit` | Quit mgmon. |
 
-### Serial terminal (real hardware)
+### Serial / network terminal (real hardware)
 
-For talking to an actual 6809 board over USB-serial:
+For talking to an actual 6809 board over USB-serial, or over the network:
 
 | Command | Syntax | What it does |
 |---|---|---|
 | `term` | `term [baud] [break-byte-hex]` | Connect to a USB-serial device, 8N1. Lists `/dev/cu.usbserial-*`/`cu.usbmodem*` devices to pick from. ESC returns to the monitor by default; e.g. `term 03` breaks on Ctrl-C instead. |
+| `telnet` | `telnet [ip-address] [break-byte-hex]` | Raw telnet to a device at the given IPv4 address, port 23. No address given reuses whichever address `telnet` last connected to in this session (not persisted once mgmon exits). |
 | `s1port` | `s1port <start> <end> [baud]` | Send memory as bare S1 records (no S0/S9) to a USB-serial device, 1ms delay between characters, sends `q` at the end and shows the board's reply. |
 | `sendfile` | `sendfile <file> [baud]` | Copy a file straight to a USB-serial device as raw bytes (no S-record framing), same pacing/`q`/reply behavior as `s1port`. |
 
@@ -274,6 +275,15 @@ If a transfer to real hardware silently does nothing, check that the
 board's own monitor is actually in a state ready to receive (e.g. it has
 been told `s1load` at its own prompt) - `s1port`/`sendfile` can't make a
 remote board start listening on its own.
+
+**`telnet` is "raw" in the literal sense:** it never speaks the actual
+TELNET protocol - no IAC option negotiation of any kind, just a plain TCP
+socket relaying bytes exactly like `term` does over its serial fd. It
+shares `term`'s ADM3A terminal emulation for the incoming byte stream
+(so `0x0C`/clear-screen and MGMon's other cursor-addressing codes work
+identically over the network as over serial) and the same ESC-to-return
+behavior (or a custom break byte, exactly like `term <n>`). Only IPv4
+dotted-decimal addresses are accepted, not hostnames.
 
 ### Line editing
 

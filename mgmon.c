@@ -37,6 +37,9 @@
 #include    <fcntl.h>
 #include    <sys/select.h>
 #include    <sys/ioctl.h>
+#include    <sys/socket.h>
+#include    <netinet/in.h>
+#include    <arpa/inet.h>
 #include    <IOKit/serial/ioss.h>
 
 /*  #nclude    <ipc.h>  If you want to use system 5 memory */
@@ -141,6 +144,7 @@ void do_sector(void);
 void do_fget(void);
 void do_flex2file(void);
 void do_term(void);
+void do_telnet(void);
 void do_s1port(void);
 void do_sendfile(void);
 void do_flexinject(void);
@@ -167,7 +171,7 @@ struct   comtype
 
 
 
-#define MAXCOMMAND  42
+#define MAXCOMMAND  43
 struct comtype  commands[MAXCOMMAND]=
                   {
                     {"list",1},      {"info",2},
@@ -190,7 +194,8 @@ struct comtype  commands[MAXCOMMAND]=
                     {"s1save",35},    {"flexinject",36},
                     {"fdelete",37},   {"frename",38},
                     {"debug",39},     {"putsector",40},
-                    {"exec",41},      {"sim00",42}
+                    {"exec",41},      {"sim00",42},
+                    {"telnet",43}
                   };
 
 int16 pos;
@@ -416,6 +421,8 @@ void dispatch(int funktion)
       case 41:   do_exec();
                  break;
       case 42:   do_sim00();
+                 break;
+      case 43:   do_telnet();
                  break;
       }
 }
@@ -2519,6 +2526,205 @@ void do_term(void)
             if (n <= 0)
             {
                 prtmsg("\nSerial port closed.\n");
+                break;
+            }
+            for (i = 0; i < (int)n; i++)
+                adm3a_putc(&adm3a_state, &adm3a_row, buf[i]);
+        }
+    }
+
+    if (have_tty)
+        tcsetattr(STDIN_FILENO, TCSANOW, &term_before);
+
+    close(fd);
+    prtmsg("\nDisconnected.\n");
+}
+
+/* Remembered across telnet commands within this session only (not
+   persisted to disk) - see telnet_parse_target()'s "no argument reuses
+   the previous address" behavior below. */
+static char telnet_last_ip[64] = "";
+
+#define TELNET_PORT 23
+
+/*
+ * Parse telnet's optional leading IP-address argument, same pattern as
+ * term_parse_baud()'s optional baud argument: no token at all re-uses
+ * whatever was connected to last (and fails if there's no previous
+ * address yet); a token is validated as a dotted-decimal IPv4 address
+ * via inet_pton() and, if valid, becomes the new remembered address.
+ *
+ * Returns 0 on success (ipout holds the address to use), -1 if no
+ * argument was given and nothing is remembered yet, -2 if a token was
+ * given but isn't a valid IPv4 address.
+ */
+
+static int telnet_parse_target(char *ipout, size_t ipout_sz)
+{
+    int j, k;
+    struct in_addr test;
+
+    strncpy(ipout, telnet_last_ip, ipout_sz - 1);
+    ipout[ipout_sz - 1] = '\0';
+
+    ignblk();
+    scancr();
+    if (inbuf[pos] == 0)
+        return (ipout[0] == 0) ? -1 : 0;
+
+    j = pos;
+    k = 0;
+    while (inbuf[j] != 0 && inbuf[j] != ' ' && k < (int)ipout_sz - 1)
+        ipout[k++] = inbuf[j++];
+    ipout[k] = '\0';
+
+    if (inet_pton(AF_INET, ipout, &test) != 1)
+        return (-2);
+
+    pos = j;
+    strncpy(telnet_last_ip, ipout, sizeof(telnet_last_ip) - 1);
+    telnet_last_ip[sizeof(telnet_last_ip) - 1] = '\0';
+
+    return (0);
+}
+
+/*
+ *
+ * Raw telnet to a given IPv4 address, port 23 - "raw" meaning this never
+ * speaks the actual TELNET protocol (no IAC option negotiation of any
+ * kind); it just relays bytes over a plain TCP socket exactly like
+ * do_term() does over a serial fd, including the same ADM3A emulation
+ * (adm3a_putc - see its comment above) for the incoming byte stream, so
+ * 0x0C/clear-screen and the rest of MGMon's cursor-addressing codes work
+ * identically whether the connection is serial or over the network.
+ * ESC (or a chosen break-byte, exactly as "term <n>" does) disconnects
+ * and returns here.
+ *
+ * No address argument reuses whatever address telnet last connected to
+ * in this session (see telnet_parse_target() above) - nothing is
+ * remembered across separate runs of mgmon.
+ *
+ * Syntax: telnet [ip-address] [break-byte-hex]
+ *
+ */
+
+void do_telnet(void)
+{
+    char   ip[64];
+    char   line[160];
+    unsigned char breakchar;
+    int    bc;
+    int    fd;
+    struct sockaddr_in addr;
+    fd_set rfds;
+    int    maxfd;
+    unsigned char ch;
+    unsigned char buf[256];
+    ssize_t n;
+    int    adm3a_state;
+    int    adm3a_row;
+    struct termios term_before, term_noicrnl;
+    int    have_tty;
+    int    rc;
+
+    breakchar = 0x1B;
+
+    rc = telnet_parse_target(ip, sizeof(ip));
+    if (rc == -1)
+    {
+        prtmsg("Usage: telnet <ip-address> [break-byte-hex] (no previous address to reuse)\n");
+        return;
+    }
+    if (rc == -2)
+    {
+        prtmsg("telnet: not a valid IPv4 address\n");
+        return;
+    }
+
+    ignblk();
+    scancr();
+    if (inbuf[pos] != 0)
+    {
+        bc = getbyt();
+        if (bc < 0)
+        {
+            prtmsg("Usage: telnet [ip-address] [break-byte-hex]\n");
+            return;
+        }
+        breakchar = (unsigned char)bc;
+    }
+
+    fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0)
+    {
+        prtmsg("telnet: socket() failed\n");
+        return;
+    }
+
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(TELNET_PORT);
+    inet_pton(AF_INET, ip, &addr.sin_addr);   /* already validated above */
+
+    snprintf(line, sizeof(line), "Connecting to %s:%d...\n", ip, TELNET_PORT);
+    prtmsg(line);
+
+    if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0)
+    {
+        snprintf(line, sizeof(line), "telnet: could not connect to %s:%d\n", ip, TELNET_PORT);
+        prtmsg(line);
+        close(fd);
+        return;
+    }
+
+    snprintf(line, sizeof(line), "Connected to %s:%d. Press %02X to return.\n",
+             ip, TELNET_PORT, breakchar);
+    prtmsg(line);
+
+    /* See do_term()'s comment on ICRNL: turned off for the duration so a
+       literal Ctrl-M relays as a real 0x0D rather than being rewritten
+       to 0x0A by the local tty driver first. */
+    have_tty = isatty(STDIN_FILENO);
+    if (have_tty)
+    {
+        tcgetattr(STDIN_FILENO, &term_before);
+        term_noicrnl = term_before;
+        term_noicrnl.c_iflag &= ~ICRNL;
+        tcsetattr(STDIN_FILENO, TCSANOW, &term_noicrnl);
+    }
+
+    adm3a_state = ADM3A_NORMAL;
+    adm3a_row   = 0;
+
+    maxfd = (fd > STDIN_FILENO) ? fd : STDIN_FILENO;
+    for (;;)
+    {
+        FD_ZERO(&rfds);
+        FD_SET(STDIN_FILENO, &rfds);
+        FD_SET(fd, &rfds);
+
+        if (select(maxfd + 1, &rfds, NULL, NULL, NULL) < 0)
+            break;
+
+        if (FD_ISSET(STDIN_FILENO, &rfds))
+        {
+            if (read(STDIN_FILENO, &ch, 1) != 1)
+                break;
+            if (ch == breakchar)
+                break;
+            if (ch == 0x0C)                        /* ^L: clear locally too - */
+                write(STDOUT_FILENO, "\x1B[2J\x1B[H", 7);  /* the far end doesn't echo */
+            write(fd, &ch, 1);
+        }
+
+        if (FD_ISSET(fd, &rfds))
+        {
+            int i;
+
+            n = read(fd, buf, sizeof(buf));
+            if (n <= 0)
+            {
+                prtmsg("\nConnection closed.\n");
                 break;
             }
             for (i = 0; i < (int)n; i++)
@@ -5039,11 +5245,14 @@ void do_help(void )
   prtmsg("  sys    <shell command>        - execute a Mac/Linux shell command\n");
   prtmsg("  exit                         - quit mgmon\n");
   prtmsg("\n");
-  prtmsg("Serial terminal:\n");
+  prtmsg("Serial / network terminal:\n");
   prtmsg("  baud rates: 2400 9600 (default) 19200 28800 38400 76800 153600\n");
   prtmsg("  term [baud] [break-byte-hex] - connect to a USB-serial device, 8N1\n");
   prtmsg("    lists /dev/cu.usbserial-*/cu.usbmodem* devices to pick from, ESC to return\n");
   prtmsg("    (default break is ESC; e.g. term 03 breaks on Ctrl-C instead, at default baud)\n");
+  prtmsg("  telnet [ip-address] [break-byte-hex] - raw telnet to a device, port 23\n");
+  prtmsg("    (no IAC negotiation - just relays bytes, same ADM3A codes/ESC-to-return as term)\n");
+  prtmsg("    no address given = reuse the last one connected to this session\n");
   prtmsg("  s1port <start> <end> [baud]  - send memory as bare S1 records (no S0/S9) to a USB-serial device\n");
   prtmsg("    (1ms delay between characters, sends 'q' at the end and shows the board's reply)\n");
   prtmsg("  sendfile <file> [baud]       - copy a file from this machine straight to a USB-serial device\n");
