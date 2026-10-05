@@ -145,6 +145,7 @@ void do_fget(void);
 void do_flex2file(void);
 void do_term(void);
 void do_telnet(void);
+void do_telsend(void);
 void do_s1port(void);
 void do_sendfile(void);
 void do_flexinject(void);
@@ -171,7 +172,7 @@ struct   comtype
 
 
 
-#define MAXCOMMAND  43
+#define MAXCOMMAND  44
 struct comtype  commands[MAXCOMMAND]=
                   {
                     {"list",1},      {"info",2},
@@ -195,7 +196,7 @@ struct comtype  commands[MAXCOMMAND]=
                     {"fdelete",37},   {"frename",38},
                     {"debug",39},     {"putsector",40},
                     {"exec",41},      {"sim00",42},
-                    {"telnet",43}
+                    {"telnet",43},    {"telsend",44}
                   };
 
 int16 pos;
@@ -423,6 +424,8 @@ void dispatch(int funktion)
       case 42:   do_sim00();
                  break;
       case 43:   do_telnet();
+                 break;
+      case 44:   do_telsend();
                  break;
       }
 }
@@ -2983,6 +2986,147 @@ void do_sendfile(void)
 
 /*
  *
+ * Copy a file to a device over telnet, byte for byte - no S-record
+ * framing, no reinterpretation of the contents, no TELNET protocol
+ * (same "raw" meaning as do_telnet() above: a plain TCP socket, no IAC
+ * negotiation). Otherwise identical to do_sendfile(): same per-character
+ * pacing (S1PORT_CHAR_DELAY_US) via s1_putc() - tcdrain() inside it is a
+ * harmless no-op on a socket fd, not a serial one, but the write+sleep
+ * pacing still applies - and the same trailing 'q' + response readback
+ * for proof the far end actually got it.
+ *
+ * No address argument reuses whichever IPv4 address was last connected
+ * to by telnet or telsend in this session (see telnet_parse_target()
+ * above - both commands share the one remembered address).
+ *
+ * Syntax: telsend <file> [ip-address]
+ *
+ */
+
+void do_telsend(void)
+{
+  char   fname[128];
+  char   ip[64];
+  char   line[160];
+  int    fd, i, ch, rc;
+  FILE   *in;
+  FILE   *out;
+  struct sockaddr_in addr;
+  fd_set rfds;
+  struct timeval tv;
+  char   resp[256];
+  int    n, total;
+
+  ignblk();
+  scancr();
+  if (inbuf[pos] == 0)
+  {
+    prtmsg("Usage: telsend <file> [ip-address]\n");
+    return;
+  }
+  i = 0;
+  while (inbuf[pos] != 0 && inbuf[pos] != ' ' && i < (int)sizeof(fname) - 1)
+    fname[i++] = inbuf[pos++];
+  fname[i] = '\0';
+
+  rc = telnet_parse_target(ip, sizeof(ip));
+  if (rc == -1)
+  {
+    prtmsg("Usage: telsend <file> <ip-address> (no previous address to reuse)\n");
+    return;
+  }
+  if (rc == -2)
+  {
+    prtmsg("telsend: not a valid IPv4 address\n");
+    return;
+  }
+
+  in = fopen(fname, "rb");
+  if (in == NULL)
+  {
+    prtmsg("The file does not exist\n");
+    return;
+  }
+
+  fd = socket(AF_INET, SOCK_STREAM, 0);
+  if (fd < 0)
+  {
+    prtmsg("telsend: socket() failed\n");
+    fclose(in);
+    return;
+  }
+
+  memset(&addr, 0, sizeof(addr));
+  addr.sin_family = AF_INET;
+  addr.sin_port = htons(TELNET_PORT);
+  inet_pton(AF_INET, ip, &addr.sin_addr);   /* already validated above */
+
+  if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0)
+  {
+    snprintf(line, sizeof(line), "telsend: could not connect to %s:%d\n", ip, TELNET_PORT);
+    prtmsg(line);
+    fclose(in);
+    close(fd);
+    return;
+  }
+
+  out = fdopen(fd, "w");
+  if (out == NULL)
+  {
+    prtmsg("fdopen failed\n");
+    fclose(in);
+    close(fd);
+    return;
+  }
+
+  snprintf(line, sizeof(line), "Sending %s to %s:%d...\n", fname, ip, TELNET_PORT);
+  prtmsg(line);
+
+  while ((ch = fgetc(in)) != EOF)
+    s1_putc(out, S1PORT_CHAR_DELAY_US, ch);
+  fclose(in);
+
+  /* Same rationale as sendfile/s1port: send 'q' and read back whatever
+     the board says, since it won't return to its own prompt on its own. */
+  s1_putc(out, S1PORT_CHAR_DELAY_US, 'q');
+  fflush(out);
+
+  total = 0;
+  for (;;)
+  {
+    FD_ZERO(&rfds);
+    FD_SET(fd, &rfds);
+    tv.tv_sec  = 1;
+    tv.tv_usec = 0;
+    if (select(fd + 1, &rfds, NULL, NULL, &tv) <= 0)
+      break;
+    if (total >= (int)sizeof(resp) - 1)
+      break;
+    n = read(fd, resp + total, sizeof(resp) - 1 - total);
+    if (n <= 0)
+      break;
+    total += n;
+  }
+  resp[total] = '\0';
+
+  fclose(out);   /* also closes fd */
+
+  if (total > 0)
+  {
+    prtmsg("Board response:\n");
+    prtmsg(resp);
+    prtmsg("\n");
+  }
+  else
+  {
+    prtmsg("No response from board after 'q' - it may not have been in s1load mode.\n");
+  }
+
+  prtmsg("Done.\n");
+}
+
+/*
+ *
  * Execute a shell command.
  *
  * Syntax: sys <shell command>
@@ -5257,6 +5401,8 @@ void do_help(void )
   prtmsg("    (1ms delay between characters, sends 'q' at the end and shows the board's reply)\n");
   prtmsg("  sendfile <file> [baud]       - copy a file from this machine straight to a USB-serial device\n");
   prtmsg("    (raw bytes, no S-record framing, 1ms delay between characters, sends 'q' and shows the board's reply)\n");
+  prtmsg("  telsend <file> [ip-address]  - copy a file straight to a device over telnet (port 23)\n");
+  prtmsg("    (same as sendfile, but over the network; no address given = reuse telnet's last one)\n");
   prtmsg("\n");
   prtmsg("Note: all addresses and values in hex. End address is exclusive.\n");
   prtmsg("Known limitations: SWI/SWI2/SWI3, RTI, CWAI and SYNC are not implemented.\n");

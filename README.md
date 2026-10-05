@@ -268,13 +268,14 @@ For talking to an actual 6809 board over USB-serial, or over the network:
 | `telnet` | `telnet [ip-address] [break-byte-hex]` | Raw telnet to a device at the given IPv4 address, port 23. No address given reuses whichever address `telnet` last connected to in this session (not persisted once mgmon exits). |
 | `s1port` | `s1port <start> <end> [baud]` | Send memory as bare S1 records (no S0/S9) to a USB-serial device, 1ms delay between characters, sends `q` at the end and shows the board's reply. |
 | `sendfile` | `sendfile <file> [baud]` | Copy a file straight to a USB-serial device as raw bytes (no S-record framing), same pacing/`q`/reply behavior as `s1port`. |
+| `telsend` | `telsend <file> [ip-address]` | `sendfile`'s network twin: copy a file straight to a device over telnet (port 23), same pacing/`q`/reply behavior. No address given reuses whichever address was last connected to by `telnet` or `telsend` in this session - they share one remembered address. |
 
 Baud rates: `2400 9600` (default) `19200 28800 38400 76800 153600`.
 
 If a transfer to real hardware silently does nothing, check that the
 board's own monitor is actually in a state ready to receive (e.g. it has
-been told `s1load` at its own prompt) - `s1port`/`sendfile` can't make a
-remote board start listening on its own.
+been told `s1load` at its own prompt) - `s1port`/`sendfile`/`telsend`
+can't make a remote board start listening on its own.
 
 **`telnet` is "raw" in the literal sense:** it never speaks the actual
 TELNET protocol - no IAC option negotiation of any kind, just a plain TCP
