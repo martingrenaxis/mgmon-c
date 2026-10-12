@@ -95,8 +95,8 @@ enum { M00_NONE = 0, M00_INH, M00_IMM8, M00_IMM16, M00_DIR, M00_IDX, M00_EXT, M0
 static const char *mnem00[256] = {
 /* $00 */ "",     "nop",  "getacc","prtacc","delay1ms","break","tap","tpa",
 /* $08 */ "inx",  "dex",  "clv",  "sev",  "clc",  "sec",  "cli",  "sei",
-/* $10 */ "sba",  "cba",  "",     "",     "sensekey","load","tab","tba",
-/* $18 */ "save", "daa",  "",     "aba",  "",     "",     "",     "",
+/* $10 */ "sba",  "cba",  "",     "",     "load","save","tab","tba",
+/* $18 */ "sensekey", "daa",  "",     "aba",  "",     "",     "",     "",
 /* $20 */ "bra",  "",     "bhi",  "bls",  "bcc",  "bcs",  "bne",  "beq",
 /* $28 */ "bvc",  "bvs",  "bpl",  "bmi",  "bge",  "blt",  "bgt",  "ble",
 /* $30 */ "tsx",  "ins",  "pula", "pulb", "des",  "txs",  "psha", "pshb",
@@ -130,8 +130,8 @@ static const char *mnem00[256] = {
 static const byte mode00[256] = {
 /* $00 */ M00_NONE, M00_INH, M00_INH,  M00_INH,  M00_INH,  M00_INH,  M00_INH, M00_INH,
 /* $08 */ M00_INH,  M00_INH, M00_INH,  M00_INH,  M00_INH,  M00_INH,  M00_INH, M00_INH,
-/* $10 */ M00_INH,  M00_INH, M00_NONE, M00_NONE, M00_INH,  M00_INH,  M00_INH, M00_INH,
-/* $18 */ M00_EXT,  M00_INH, M00_NONE, M00_INH,  M00_NONE, M00_NONE, M00_NONE, M00_NONE,
+/* $10 */ M00_INH,  M00_INH, M00_NONE, M00_NONE, M00_INH,  M00_EXT,  M00_INH, M00_INH,
+/* $18 */ M00_INH,  M00_INH, M00_NONE, M00_INH,  M00_NONE, M00_NONE, M00_NONE, M00_NONE,
 /* $20 */ M00_REL,  M00_NONE, M00_REL, M00_REL,  M00_REL,  M00_REL,  M00_REL, M00_REL,
 /* $28 */ M00_REL,  M00_REL, M00_REL,  M00_REL,  M00_REL,  M00_REL,  M00_REL, M00_REL,
 /* $30 */ M00_INH,  M00_INH, M00_INH,  M00_INH,  M00_INH,  M00_INH,  M00_INH, M00_INH,
@@ -493,7 +493,7 @@ static int pseudo00_getfname(char *buf)
     return i;
 }
 
-/* save ($18): X=filename, A:B=start address (inclusive). Unlike the
+/* save ($15): X=filename, A:B=start address (inclusive). Unlike the
    6809 version, the end address can't come from a third register (the
    6800 only has X and A:B) - it is instead two bytes embedded directly
    after the opcode, exactly like an extended-addressing operand, and
@@ -527,7 +527,7 @@ static void pseudo00_save(unint16 end)
     fclose(f);
 }
 
-/* load ($15): X=filename, A:B=start address. Reads the whole file into
+/* load ($14): X=filename, A:B=start address. Reads the whole file into
    memory from there, then leaves A:B pointing at the last byte written
    (unchanged if the file was empty) - the 6809 version does the same
    with Y instead of A:B, again just following what registers the 6800
@@ -584,9 +584,9 @@ static int step00(byte op)
         case 0x03: adm3a_putc(&adm3a_state00, &adm3a_row00, (unsigned char)a00); break; /* prtacc */
         case 0x04: usleep(1000); break;                        /* delay1ms */
         case 0x05: return 1;                                   /* break: stop the running program */
-        case 0x14: a00 = (byte)sensekey(); break;              /* sensekey: key code, or 0 if none waiting */
-        case 0x15: pseudo00_load(); break;                     /* load */
-        case 0x18: { unint16 end = fetch16(); pseudo00_save(end); } break; /* save */
+        case 0x14: pseudo00_load(); break;                     /* load */
+        case 0x15: { unint16 end = fetch16(); pseudo00_save(end); } break; /* save */
+        case 0x18: a00 = (byte)sensekey(); break;              /* sensekey: key code, or 0 if none waiting */
         case 0x01: break;                                  /* nop */
         case 0x06: {                                        /* tap */
             byte v = a00;

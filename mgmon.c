@@ -5252,9 +5252,9 @@ void do_help(void )
     prtmsg("  $02     getacc      A = one character read from console (blocking)\n");
     prtmsg("  $05     break       stop the running program\n");
     prtmsg("  $0B     delay1ms    delay about 1 millisecond\n");
-    prtmsg("  $14     sensekey    A = non-blocking key code, or 0 if none waiting\n");
-    prtmsg("  $15     load        load a host file into memory - see below\n");
-    prtmsg("  $18     save        save memory to a host file - see below\n");
+    prtmsg("  $14     load        load a host file into memory - see below\n");
+    prtmsg("  $15     save        save memory to a host file - see below\n");
+    prtmsg("  $18     sensekey    A = non-blocking key code, or 0 if none waiting\n");
     prtmsg("  load: X=filename (dot ok, ends at first byte < $21), Y=start address.\n");
     prtmsg("    Reads the whole file in; Y ends up pointing at the last byte written.\n");
     prtmsg("  save: X=filename, Y=start address, U=end address (inclusive).\n");
@@ -5287,9 +5287,9 @@ void do_help(void )
     prtmsg("  $03     prtacc     $01 (DIFFERS) print A to the console\n");
     prtmsg("  $04     delay1ms   $0B (DIFFERS) delay about 1 millisecond\n");
     prtmsg("  $05     break      $05 (same)    stop the running program\n");
-    prtmsg("  $14     sensekey   $14 (same)    A = non-blocking key code, or 0 if none waiting\n");
-    prtmsg("  $15     load       $15 (same)    load a host file into memory - see below\n");
-    prtmsg("  $18     save       $18 (same)    save memory to a host file - see below\n");
+    prtmsg("  $14     load       $14 (same)    load a host file into memory - see below\n");
+    prtmsg("  $15     save       $15 (same)    save memory to a host file - see below\n");
+    prtmsg("  $18     sensekey   $18 (same)    A = non-blocking key code, or 0 if none waiting\n");
     prtmsg("\n");
     prtmsg("save/load's REGISTER CONVENTION also differs from the 6809, not just the opcode:\n");
     prtmsg("the 6809 has X/Y/U free for filename/start/end; the 6800 only has X and A:B, one\n");

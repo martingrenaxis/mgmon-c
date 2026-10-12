@@ -138,7 +138,7 @@ byte instadrm[0x100] = {1,0,0,1,1,0,1,1,1,1,1,0,1,1,1,1,
 */
 
 byte instruc[0x100] = { 1,32,33,1,1,34,1,1,1,1,1,35,1,1,1,1,
-                        10,11,29,30,36,38,13,14,37,15,16,0,17,18,19,20,
+                        10,11,29,30,38,37,13,14,36,15,16,0,17,18,19,20,
                         6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,
                         12,12,12,12,8,9,8,9,0,21,22,23,24,25,0,26,
                         4,0,0,4,4,0,4,4,4,4,4,0,4,4,0,4,
@@ -789,7 +789,7 @@ void pul(void)
         }
 }
 
-/* "save"/"load" pseudo-instructions (opcodes $18/$15 - not real 6809/6309
+/* "save"/"load" pseudo-instructions (opcodes $15/$14 - not real 6809/6309
    opcodes, repurposed illegal slots, same idea as prt/get/dly/sensekey
    above). X points to an ASCII filename, dot included (e.g. "TEST.BIN"),
    terminated by any byte < $21 - used as-is (whatever case it's stored

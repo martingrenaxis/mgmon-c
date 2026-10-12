@@ -133,9 +133,9 @@ Use the mnemonic when writing them with `ass`; the opcode is what `dis` and
 | `$02` | `getacc` | Read one character from the console into A (blocking). |
 | `$05` | `break` | Stop the running program and return control to the monitor. |
 | `$0B` | `delay1ms` | Delay about 1 millisecond (e.g. to pace serial output). |
-| `$14` | `sensekey` | Non-blocking keyboard check: A = key code, or 0 if none waiting. |
-| `$15` | `load` | Load a host file into memory. `X` = filename (ASCII, dot included, e.g. `"TEST.BIN"`, ends at any byte `< $21`). `Y` = start address. Reads the whole file; `Y` ends up pointing at the last byte written. |
-| `$18` | `save` | Save memory to a host file. `X` = filename (same rule as `load`). `Y`/`U` = start/end address (inclusive). |
+| `$14` | `load` | Load a host file into memory. `X` = filename (ASCII, dot included, e.g. `"TEST.BIN"`, ends at any byte `< $21`). `Y` = start address. Reads the whole file; `Y` ends up pointing at the last byte written. |
+| `$15` | `save` | Save memory to a host file. `X` = filename (same rule as `load`). `Y`/`U` = start/end address (inclusive). |
+| `$18` | `sensekey` | Non-blocking keyboard check: A = key code, or 0 if none waiting. |
 
 `load`/`save` here are the two CPU opcodes added alongside the `DIVD`/`DIVQ`
 work below - **not** the monitor's own `load`/`save` commands from the
@@ -223,9 +223,9 @@ behavior are shared for those two, never the opcode number:
 | `$03` | `prtacc` | `$01` (**differs**) | Print `A` to the console. `$01` is 6800 `NOP`, so it can't be reused. |
 | `$04` | `delay1ms` | `$0B` (**differs**) | Delay about 1 millisecond. `$0B` is 6800 `SEV`, so it can't be reused. |
 | `$05` | `break` | `$05` (same) | Stop the running program. |
-| `$14` | `sensekey` | `$14` (same) | `A` = non-blocking key code, or 0 if none waiting. |
-| `$15` | `load` | `$15` (same) | Load a host file into memory - register convention differs, see below. |
-| `$18` | `save` | `$18` (same) | Save memory to a host file - register convention differs, see below. |
+| `$14` | `load` | `$14` (same) | Load a host file into memory - register convention differs, see below. |
+| `$15` | `save` | `$15` (same) | Save memory to a host file - register convention differs, see below. |
+| `$18` | `sensekey` | `$18` (same) | `A` = non-blocking key code, or 0 if none waiting. |
 
 **`save`/`load`'s register convention also differs from the 6809 - not
 just the opcode.** The 6809 has `X`/`Y`/`U` free to carry filename/start/
@@ -238,7 +238,7 @@ register), one pair short of what `save` needs three of. So:
 - **`save`**: `X` = filename, `A:B` = start address (inclusive) - and the
   end address (inclusive) is **not** in a register at all. It's two bytes
   embedded directly after the opcode, exactly like an extended-addressing
-  operand, making `save` a 3-byte instruction on the 6800 (`$18 hi lo`)
+  operand, making `save` a 3-byte instruction on the 6800 (`$15 hi lo`)
   versus a plain 1-byte opcode on the 6809.
 
 *(A naming note, in case you ever add another CPU: this monitor's command
