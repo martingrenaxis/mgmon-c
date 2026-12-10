@@ -629,15 +629,15 @@ static int step00(byte op)
         /* $30-$3F: inherent stack/misc */
         case 0x30: x00 = (unint16)(sp00 + 1); break;         /* tsx - documented 6800 quirk: X = SP+1 */
         case 0x31: sp00++; break;                             /* ins */
-        case 0x32: a00 = mem[sp00++]; break;                  /* pula */
-        case 0x33: b00 = mem[sp00++]; break;                  /* pulb */
+        case 0x32: a00 = mem[++sp00]; break;                  /* pula - increment SP, then load */
+        case 0x33: b00 = mem[++sp00]; break;                  /* pulb - increment SP, then load */
         case 0x34: sp00--; break;                             /* des */
         case 0x35: sp00 = (unint16)(x00 - 1); break;          /* txs - inverse of tsx's quirk */
-        case 0x36: mem[--sp00] = a00; break;                  /* psha */
-        case 0x37: mem[--sp00] = b00; break;                  /* pshb */
+        case 0x36: mem[sp00--] = a00; break;                  /* psha - store, then decrement SP */
+        case 0x37: mem[sp00--] = b00; break;                  /* pshb - store, then decrement SP */
         case 0x39: {                                          /* rts */
-            unint16 h = mem[sp00++];
-            unint16 l = mem[sp00++];
+            unint16 h = mem[++sp00];
+            unint16 l = mem[++sp00];
             pc00 = (unint16)((h << 8) | l);
             } break;
         case 0x3B: prtmsg("RTI not implemented\n"); break;
@@ -714,8 +714,8 @@ static int step00(byte op)
         case 0x8D: {                                          /* bsr */
             int r = (int)(signed char)fetch8();
             unint16 ret = pc00;
-            mem[--sp00] = ret & 0xFF;
-            mem[--sp00] = (ret >> 8) & 0xFF;
+            mem[sp00--] = ret & 0xFF;          /* PC(LO) at SP, then decrement */
+            mem[sp00--] = (ret >> 8) & 0xFF;   /* PC(HI) at SP-1, then decrement */
             pc00 = (unint16)(pc00 + r);
             } break;
         case 0x8E: op_ld16(&sp00, fetch16()); break;          /* lds */
@@ -752,8 +752,8 @@ static int step00(byte op)
         case 0xAD: {                                          /* jsr, indexed */
             unint16 ea = addr_idx();
             unint16 ret = pc00;
-            mem[--sp00] = ret & 0xFF;
-            mem[--sp00] = (ret >> 8) & 0xFF;
+            mem[sp00--] = ret & 0xFF;          /* PC(LO) at SP, then decrement */
+            mem[sp00--] = (ret >> 8) & 0xFF;   /* PC(HI) at SP-1, then decrement */
             pc00 = ea;
             } break;
         case 0xAE: op_ld16(&sp00, rd16(addr_idx())); break;   /* lds */
@@ -775,8 +775,8 @@ static int step00(byte op)
         case 0xBD: {                                          /* jsr, extended */
             unint16 ea = addr_ext();
             unint16 ret = pc00;
-            mem[--sp00] = ret & 0xFF;
-            mem[--sp00] = (ret >> 8) & 0xFF;
+            mem[sp00--] = ret & 0xFF;          /* PC(LO) at SP, then decrement */
+            mem[sp00--] = (ret >> 8) & 0xFF;   /* PC(HI) at SP-1, then decrement */
             pc00 = ea;
             } break;
         case 0xBE: op_ld16(&sp00, rd16(addr_ext())); break;   /* lds */
