@@ -465,14 +465,10 @@ void twoaddr(void)
                   int wr = (int)accu[areg] + (int)mem[addr] + cin;
                   v = ((accu[areg] ^ mem[addr] ^ wr ^ (wr >> 1)) >> 7) & 1;
                   h = ((accu[areg] ^ mem[addr] ^ wr) & 0x10) != 0;
-                  aslask = accu[areg];
-                  z = ((accu[areg] = accu[areg] + mem[addr] + cin) == 0);
+                  c = (wr > 0xFF);
+                  z = ((accu[areg] = wr) == 0);
                 }
                 n = (accu[areg] >= 0x80);
-                if (accu[areg] < aslask)
-                  c = 1;
-                else
-                  c = 0;
                 break;
 /*or*/  case 10: z = ((accu[areg] = (accu[areg] | mem[addr])) == 0);
                 n = (accu[areg] >= 0x80);
