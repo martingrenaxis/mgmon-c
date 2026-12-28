@@ -2877,7 +2877,23 @@ void do_s1port(void)
  * file the board's own receiver understands) without first loading it
  * into this monitor's simulated memory.
  *
- * Syntax: sendfile <file> [2400|9600|19200|28800|38400|76800|153600]
+ * The optional -q flag skips the per-character pacing entirely (passes
+ * a delay of 0 to s1_putc, which then just does a plain buffered
+ * fputc() instead of write()+tcdrain()+usleep()) - useful when the far
+ * end has its own flow control, or is fast enough not to need pacing,
+ * and a full-speed transfer is wanted instead.
+ *
+ * Progress is echoed as it sends, space-delimited, regardless of -q.
+ * If the file looks like a Motorola S-record file (first two
+ * characters "Sx", x a digit - sniffed before sending and otherwise
+ * irrelevant, since the file is still forwarded byte for byte either
+ * way), the real 16-bit address out of each S1 record's own header is
+ * echoed as that record streams by, e.g. "1000 1010 1020 1030 ..." -
+ * this is just read off the bytes already being sent, not computed.
+ * Otherwise (a plain binary file, no addresses to read), a running hex
+ * byte count is echoed every 64 bytes instead, e.g. "0040 0080 00C0 ...".
+ *
+ * Syntax: sendfile [-q] <file> [2400|9600|19200|28800|38400|76800|153600]
  *
  */
 
@@ -2889,6 +2905,14 @@ void do_sendfile(void)
   char   path[80];
   char   line[100];
   int    fd, i, ch;
+  int    quick;
+  int    delay_us;
+  int32  nsent;
+  int    c0, c1;
+  int    is_srec;
+  int    col;
+  int    is_s1_line;
+  char   addrbuf[5];
   FILE   *in;
   FILE   *out;
   fd_set rfds;
@@ -2896,11 +2920,24 @@ void do_sendfile(void)
   char   resp[256];
   int    n, total;
 
+  quick = 0;
   ignblk();
   scancr();
   if (inbuf[pos] == 0)
   {
-    prtmsg("Usage: sendfile <file> [2400|9600|19200|28800|38400|76800|153600]\n");
+    prtmsg("Usage: sendfile [-q] <file> [2400|9600|19200|28800|38400|76800|153600]\n");
+    return;
+  }
+  if (inbuf[pos] == '-' && inbuf[pos + 1] == 'q' &&
+      (inbuf[pos + 2] == ' ' || inbuf[pos + 2] == 0))
+  {
+    quick = 1;
+    pos += 2;
+    ignblk();
+  }
+  if (inbuf[pos] == 0)
+  {
+    prtmsg("Usage: sendfile [-q] <file> [2400|9600|19200|28800|38400|76800|153600]\n");
     return;
   }
   i = 0;
@@ -2910,9 +2947,11 @@ void do_sendfile(void)
 
   if (term_parse_baud(&baud, baudtok, sizeof(baudtok)) != 0)
   {
-    prtmsg("Usage: sendfile <file> [2400|9600|19200|28800|38400|76800|153600]\n");
+    prtmsg("Usage: sendfile [-q] <file> [2400|9600|19200|28800|38400|76800|153600]\n");
     return;
   }
+
+  delay_us = quick ? 0 : S1PORT_CHAR_DELAY_US;
 
   in = fopen(fname, "rb");
   if (in == NULL)
@@ -2920,6 +2959,11 @@ void do_sendfile(void)
     prtmsg("The file does not exist\n");
     return;
   }
+
+  c0 = fgetc(in);
+  c1 = fgetc(in);
+  is_srec = (c0 == 'S' && c1 >= '0' && c1 <= '9');
+  fseek(in, 0, SEEK_SET);
 
   fd = term_open_device(baud, path, sizeof(path));
   if (fd < 0)
@@ -2937,17 +2981,61 @@ void do_sendfile(void)
     return;
   }
 
-  snprintf(line, sizeof(line), "Sending %s to %s at %s baud...\n",
-           fname, path, baudtok);
+  snprintf(line, sizeof(line), "Sending %s to %s at %s baud%s...\n",
+           fname, path, baudtok, quick ? " (-q, no pacing)" : "");
   prtmsg(line);
 
+  nsent = 0;
+  col = 0;
+  is_s1_line = 0;
   while ((ch = fgetc(in)) != EOF)
-    s1_putc(out, S1PORT_CHAR_DELAY_US, ch);
+  {
+    s1_putc(out, delay_us, ch);
+    nsent++;
+
+    if (is_srec)
+    {
+      /* An S1 record line looks like: 'S' '1' <2 hex len> <4 hex
+         addr> <data hex> <2 hex checksum> '\n' - columns 4..7 are the
+         address. Track column-within-line so we can grab exactly
+         those 4 characters as they stream by, then print them. */
+      if (ch == '\n' || ch == '\r')
+      {
+        col = 0;
+        is_s1_line = 0;
+      }
+      else
+      {
+        if (col == 0)
+          is_s1_line = (ch == 'S');
+        else if (col == 1)
+          is_s1_line = is_s1_line && (ch == '1');
+        else if (is_s1_line && col >= 4 && col <= 7)
+        {
+          addrbuf[col - 4] = (char)ch;
+          if (col == 7)
+          {
+            addrbuf[4] = '\0';
+            snprintf(line, sizeof(line), "%s ", addrbuf);
+            prtmsg(line);
+          }
+        }
+        col++;
+      }
+    }
+    else if (nsent % 64 == 0)
+    {
+      snprintf(line, sizeof(line), "%04X ", (unsigned)nsent);
+      prtmsg(line);
+    }
+  }
   fclose(in);
+  if (nsent > 0)
+    prtmsg("\n");
 
   /* Same rationale as s1port: send 'q' and read back whatever the
      board says, since it won't return to its own prompt on its own. */
-  s1_putc(out, S1PORT_CHAR_DELAY_US, 'q');
+  s1_putc(out, delay_us, 'q');
   fflush(out);
 
   total = 0;
@@ -5399,8 +5487,10 @@ void do_help(void )
   prtmsg("    no address given = reuse the last one connected to this session\n");
   prtmsg("  s1port <start> <end> [baud]  - send memory as bare S1 records (no S0/S9) to a USB-serial device\n");
   prtmsg("    (1ms delay between characters, sends 'q' at the end and shows the board's reply)\n");
-  prtmsg("  sendfile <file> [baud]       - copy a file from this machine straight to a USB-serial device\n");
+  prtmsg("  sendfile [-q] <file> [baud]  - copy a file from this machine straight to a USB-serial device\n");
   prtmsg("    (raw bytes, no S-record framing, 1ms delay between characters, sends 'q' and shows the board's reply)\n");
+  prtmsg("    (-q sends at full speed with no per-character delay)\n");
+  prtmsg("    (progress: for an S-record file, echoes each S1 record's own address; otherwise a running byte count every 64 bytes)\n");
   prtmsg("  telsend <file> [ip-address]  - copy a file straight to a device over telnet (port 23)\n");
   prtmsg("    (same as sendfile, but over the network; no address given = reuse telnet's last one)\n");
   prtmsg("\n");
