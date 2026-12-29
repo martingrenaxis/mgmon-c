@@ -36,7 +36,6 @@ void do_run(void);
 /* From mgmon.c */
 void prtchr(char ch);
 char getchr(void);
-int  check_esc(void);
 int  sensekey(void);
 void term_set_icrnl(int on);
 void prtmsg(char *s);
@@ -51,6 +50,7 @@ void dis(void);
    see adm3a_putc() in mgmon.c and the reset in do_run() below. */
 static int adm3a_state;
 static int adm3a_row;
+static int pending_console_key;
 
 /* Addressingmode  is defined as follows:
 
@@ -1085,6 +1085,8 @@ void do_run(void)
 {
   long escchk = 0;
 
+  pending_console_key = 0;
+
   /* "run" with no argument keeps behaving exactly as before (runs from
      whatever pc already is); "run <addr>" sets pc first and announces
      it, e.g. for jumping straight to a program's entry point. */
@@ -1140,13 +1142,17 @@ void do_run(void)
         prtmsg("Break (ESC)\n");
       }
     }
-    /* Not single-stepping: nothing else in the loop waits on the
-       keyboard, so poll for a pending ESC every so often to let the
-       user break out of an otherwise uninterruptible run. */
-    else if (((++escchk) & 0x7F) == 0 && check_esc())
+    /* Preserve ordinary input intercepted by the periodic Escape poll. */
+    else if (((++escchk) & 0x7F) == 0 && !pending_console_key)
     {
-      bryt = 39;
-      prtmsg("Break (ESC)\n");
+      int key = sensekey();
+      if (key == 0x1B)
+      {
+        bryt = 39;
+        prtmsg("Break (ESC)\n");
+      }
+      else
+        pending_console_key = key;
     }
     if (bryt != 39)
     switch(instruc[opcode = mem[pc++]])
@@ -1358,13 +1364,15 @@ void do_run(void)
                  break;
 /*prt*/ case 32: adm3a_putc(&adm3a_state, &adm3a_row, (unsigned char)accu[1]);
                  break;
-/*get*/ case 33: accu[1] = getchr();
+/*get*/ case 33: accu[1] = pending_console_key ? pending_console_key : getchr();
+                 pending_console_key = 0;
                  break;
         case 34: bryt = 39; /* break the program and stop running */
                  break;
 /*dly*/ case 35: usleep(1000);     /* delay 1 ms, e.g. to pace serial output */
                  break;
-/*sns*/ case 36: accu[1] = sensekey(); /* non-blocking: key code, or 0 if none waiting */
+/*sns*/ case 36: accu[1] = pending_console_key ? pending_console_key : sensekey();
+                 pending_console_key = 0;
                  break;
 /*sav*/ case 37: pseudo_save();
                  break;

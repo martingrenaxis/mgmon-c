@@ -49,7 +49,6 @@
 void prtmsg(char *s);
 void prtchr(char ch);
 char getchr(void);
-int  check_esc(void);
 int  sensekey(void);
 void term_set_icrnl(int on);
 void prtadr(int32 adr);
@@ -479,6 +478,7 @@ static byte pack_cc(void)
 
 static int adm3a_state00;
 static int adm3a_row00;
+static int pending_console_key00;
 
 #define PSEUDO00_FNAME_MAX 32
 
@@ -580,13 +580,17 @@ static int step00(byte op)
     switch (op)
     {
         /* $00-$1F: inherent misc */
-        case 0x02: a00 = (byte)getchr(); break;               /* getacc */
+        case 0x02: a00 = (byte)(pending_console_key00 ? pending_console_key00 : getchr());
+                   pending_console_key00 = 0;
+                   break;                                      /* getacc */
         case 0x03: adm3a_putc(&adm3a_state00, &adm3a_row00, (unsigned char)a00); break; /* prtacc */
         case 0x04: usleep(1000); break;                        /* delay1ms */
         case 0x05: return 1;                                   /* break: stop the running program */
         case 0x14: pseudo00_load(); break;                     /* load */
         case 0x15: { unint16 end = fetch16(); pseudo00_save(end); } break; /* save */
-        case 0x18: a00 = (byte)sensekey(); break;              /* sensekey: key code, or 0 if none waiting */
+        case 0x18: a00 = (byte)(pending_console_key00 ? pending_console_key00 : sensekey());
+                   pending_console_key00 = 0;
+                   break;                                      /* sensekey: key code, or 0 if none waiting */
         case 0x01: break;                                  /* nop */
         case 0x06: {                                        /* tap */
             byte v = a00;
@@ -901,6 +905,8 @@ void do_sim00(void)
     long escchk = 0;
     int stop = 0;
 
+    pending_console_key00 = 0;
+
     if (ignblk() != CR)
     {
         pc00 = (unint16)getadr();
@@ -942,10 +948,16 @@ void do_sim00(void)
                 prtmsg("Break (ESC)\n");
             }
         }
-        else if (((++escchk) & 0x7F) == 0 && check_esc())
+        else if (((++escchk) & 0x7F) == 0 && !pending_console_key00)
         {
-            stop = 1;
-            prtmsg("Break (ESC)\n");
+            int key = sensekey();
+            if (key == 0x1B)
+            {
+                stop = 1;
+                prtmsg("Break (ESC)\n");
+            }
+            else
+                pending_console_key00 = key;
         }
 
         if (!stop)
