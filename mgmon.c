@@ -44,7 +44,7 @@
 
 /*  #nclude    <ipc.h>  If you want to use system 5 memory */
 
-#define     maxtkn        50
+#define     maxtkn        250
 
 /*
  *
@@ -54,7 +54,8 @@
  */
 
 byte mem[MAXSIZE];
-byte inbuf[80];
+byte inbuf[maxtkn + 6];
+static int cmd_failed;      /* set by sys/load/s1load, stops exec */
 
 extern unint16 ix[7],ixslask,ixslask2;
 extern unint16 pc;
@@ -1723,7 +1724,10 @@ void do_load(void )
   scancr();
   fil = fopen((char *)&inbuf[pos],"rb");
   if (fil == NULL)
+  {
     prtmsg("The file does not exist\n");
+    cmd_failed = 1;
+  }
   else
   {
     while((ch = fgetc(fil)) != EOF)
@@ -1765,6 +1769,7 @@ void do_s1load(void)
   if (fil == NULL)
   {
     prtmsg("The file does not exist\n");
+    cmd_failed = 1;
     return;
   }
 
@@ -3252,6 +3257,7 @@ void do_sys(void)
   if (ret != 0)
   {
     prtmsg("Command failed.\n");
+    cmd_failed = 1;
   }
 }
 
@@ -3281,7 +3287,7 @@ void do_sys(void)
 void do_exec(void)
 {
   FILE *f;
-  char  rawline[128];
+  char  rawline[maxtkn + 3];
   int   len;
   int   k;
   int   funktion;
@@ -3301,6 +3307,7 @@ void do_exec(void)
     return;
   }
 
+  cmd_failed = 0;
   while (fgets(rawline, sizeof(rawline), f) != NULL)
   {
     len = (int)strlen(rawline);
@@ -3330,6 +3337,12 @@ void do_exec(void)
       prtmsg("Undefined command, try help!\n");
     else if ((funktion > 0) && (funktion <= MAXCOMMAND))
       dispatch(funktion);
+
+    if (cmd_failed)
+    {
+      prtmsg("exec stopped.\n");
+      break;
+    }
   }
 
   fclose(f);
@@ -3340,7 +3353,7 @@ void scancr(void )
 
 {
   int i;
-   for(i = 0; i < maxtkn; i++)
+   for(i = 0; i < (int)sizeof(inbuf); i++)
      if(inbuf[i] == CR)
         inbuf[i] = 0;
 }
