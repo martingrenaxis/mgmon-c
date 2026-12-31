@@ -590,6 +590,8 @@ unint16 dis(void)
                  break;
 /*lod*/ case 38: printf("load");
                  break;
+/*hst*/ case 39: printf("hostfn %02X",mem[dispc++]);
+                 break;
     }
     return(dispc);
 }

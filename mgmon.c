@@ -9,8 +9,10 @@
  * update: Aug 23, 1990
  * update: July 5, 2026: Vibe coded for many new functions. Flex file read and management.
  * update: July 29, 2026: help <topic> (s1/flex/6809), s1save command.
- * Last update: July 31, 2026: flexinject/fdelete/frename - FLEX disk image write
+ * update: July 31, 2026: flexinject/fdelete/frename - FLEX disk image write
  *   support, plus a "debug on|off" trace of every disk write (on by default).
+ * update: Dec 30, 2026: flex - boots FLEX in the 6809 simulator (flex.c), and
+ *   dskfile has drives: 0 = RAM floppy, 1-3 = .dsk files.
  *
  * This monitor may be extended to support other commands etc.
  *
@@ -26,6 +28,7 @@
 #include    "mgmon.h"
 #include    "asm09.h"
 #include    <stdio.h>
+#include    "flex.h"
 #include    <stdlib.h>
 #include    <string.h>
 #include    <termios.h>
@@ -173,7 +176,7 @@ struct   comtype
 
 
 
-#define MAXCOMMAND  44
+#define MAXCOMMAND  45
 struct comtype  commands[MAXCOMMAND]=
                   {
                     {"list",1},      {"info",2},
@@ -197,7 +200,8 @@ struct comtype  commands[MAXCOMMAND]=
                     {"fdelete",37},   {"frename",38},
                     {"debug",39},     {"putsector",40},
                     {"exec",41},      {"sim00",42},
-                    {"telnet",43},    {"telsend",44}
+                    {"telnet",43},    {"telsend",44},
+                    {"flex",45}
                   };
 
 int16 pos;
@@ -205,7 +209,7 @@ FILE *fil;
 
 /*
  *
- * FLEX 6809 disk image state, remembered across dskfile/fcat commands.
+ * FLEX 6809 disk images, mounted with dskfile.
  *
  * Layout reference (verified against a working FLEX disk-image parser):
  *
@@ -239,14 +243,17 @@ FILE *fil;
  *
  */
 
-#define FLEX_SECSZ  256
+/* The drive that fcat, flist, sector, fsave etc. work on: the one last named
+   to dskfile. The drives are the ones FLEX uses, see flex.c. */
+static int   dsk_drive = 1;
 
-static FILE *dsk_fil = NULL;
-static char  dsk_name[256];
-static int   dsk_max_track;
-static int   dsk_max_sector;
-static int   dsk_readonly;
-static char  dsk_label[12];
+#define dsk_fil         (flex_drv[dsk_drive].fil)
+#define dsk_name        (flex_drv[dsk_drive].name)
+#define dsk_max_track   (flex_drv[dsk_drive].max_track)
+#define dsk_max_sector  (flex_drv[dsk_drive].max_sector)
+#define dsk_readonly    (flex_drv[dsk_drive].readonly)
+#define dsk_label       (flex_drv[dsk_drive].label)
+
 static int   dsk_last_track  = -1;   /* last sector shown by sector, and */
 static int   dsk_last_sector = -1;   /* its own chain-link field (bytes 0-1), */
 static int   dsk_last_link_t = -1;   /* used by the no-argument "next sector" */
@@ -428,6 +435,8 @@ void dispatch(int funktion)
                  break;
       case 44:   do_telsend();
                  break;
+      case 45:   do_flex();
+                 break;
       }
 }
 
@@ -556,6 +565,10 @@ void prtchr(char ch)
 char getchr(void)
 {
     unsigned char c = 0;
+    int left = flex_unread();   /* typed ahead while FLEX was running */
+
+    if (left >= 0)
+        return (char)left;
     read(STDIN_FILENO, &c, 1);
 
     /* Translate VT100/xterm arrow-key escape sequences to Emacs-style
@@ -3367,16 +3380,7 @@ void scancr(void )
 
 static int flex_read_sector(int track, int sector, byte *buf)
 {
-  long offset;
-
-  if (dsk_fil == NULL)
-    return(-1);
-  offset = ((long)track * dsk_max_sector + (sector - 1)) * FLEX_SECSZ;
-  if (fseek(dsk_fil, offset, SEEK_SET) != 0)
-    return(-1);
-  if (fread(buf, 1, FLEX_SECSZ, dsk_fil) != FLEX_SECSZ)
-    return(-1);
-  return(0);
+  return(flex_drv_read(dsk_drive, track, sector, buf) ? -1 : 0);
 }
 
 /*
@@ -3389,8 +3393,6 @@ static int flex_read_sector(int track, int sector, byte *buf)
 
 static int flex_write_sector(int track, int sector, const byte *buf)
 {
-  long offset;
-
   if (dsk_fil == NULL || dsk_readonly)
     return(-1);
 
@@ -3402,13 +3404,7 @@ static int flex_write_sector(int track, int sector, const byte *buf)
     prtmsg(line);
   }
 
-  offset = ((long)track * dsk_max_sector + (sector - 1)) * FLEX_SECSZ;
-  if (fseek(dsk_fil, offset, SEEK_SET) != 0)
-    return(-1);
-  if (fwrite(buf, 1, FLEX_SECSZ, dsk_fil) != FLEX_SECSZ)
-    return(-1);
-  fflush(dsk_fil);
-  return(0);
+  return(flex_drv_write(dsk_drive, track, sector, buf) ? -1 : 0);
 }
 
 /*
@@ -3482,6 +3478,26 @@ static int flex_parse_filename(char *base, char *ext)
   }
   pos = j;   /* so callers can parse further arguments after name.ext */
   return(1);
+}
+
+/*
+ *
+ * Put a name from flex_parse_filename() in a directory entry the way FLEX
+ * does: upper case, and padded with 0. FLEX does not find a file whose name
+ * is padded with spaces.
+ *
+ */
+
+static void flex_put_name(byte *entry, const char *base, const char *ext)
+{
+  int i;
+  char ch;
+
+  for (i = 0; i < 11; i++)
+  {
+    ch = (i < 8) ? base[i] : ext[i - 8];
+    entry[i] = (ch == ' ') ? 0 : (byte)toupper((unsigned char)ch);
+  }
 }
 
 /*
@@ -3607,91 +3623,91 @@ static int flex_find_entry_full(const char *base, const char *ext,
 
 /*
  *
- * Open a FLEX 6809 .dsk disk image and remember it for later commands
- * (fcat, flist, fsave, sector). Reads the System Information Record
- * to learn the disk geometry and volume label. Opened read/write when
- * possible so fsave can allocate and write file data; falls back to
- * read-only if the underlying file can't be written.
+ * Mount a .dsk disk image in one of FLEX's drives. The drive also becomes
+ * the current one for fcat, flist, fsave, sector and the other FLEX file
+ * commands. Opened read/write when possible, else read-only. The name is
+ * relative to the work directory.
  *
- * Syntax: dskfile [file.dsk]
- *
- * Called with no argument, reports the currently selected image (if
- * any) and its geometry/free space instead of opening a new one.
+ * Syntax: dskfile <file.dsk>       mount in drive 1
+ *         dskfile -<n> <file.dsk>  mount in drive n, 1-3
+ *         dskfile -<n>             make drive n current, 0-3
+ *         dskfile                  show all drives
  *
  */
 
+static void dsk_show(int drive)
+{
+  struct flex_drive *d = &flex_drv[drive];
+  byte sir[FLEX_SECSZ];
+  char line[360];
+
+  if (d->fil == NULL)
+    snprintf(line, sizeof(line), "%c%d: -\n", drive == dsk_drive ? '*' : ' ', drive);
+  else if (flex_drv_read(drive, 0, 3, sir) != 0)
+    snprintf(line, sizeof(line), "%c%d: %s  read error\n",
+             drive == dsk_drive ? '*' : ' ', drive, d->name);
+  else
+    snprintf(line, sizeof(line),
+             "%c%d: %s  volume: %s  tracks: 0-%d  sectors/track: %d  free: %d%s\n",
+             drive == dsk_drive ? '*' : ' ', drive, d->name, d->label,
+             d->max_track, d->max_sector, sir[33] * 256 + sir[34],
+             d->readonly ? "  (read-only)" : "");
+  prtmsg(line);
+}
+
 void do_dskfile(void)
 {
-  byte sir[FLEX_SECSZ];
-  FILE *fp;
-  char line[80];
-  int  free_sectors;
+  int drive, given, ret;
+
+  if (flex_ram_init() != 0)
+    prtmsg("The built-in FLEX disk is not usable\n");
 
   ignblk();
   scancr();
-  if (inbuf[pos] == 0)
+
+  drive = 1;
+  given = (inbuf[pos] == '-');
+  if (given)
   {
-    if (dsk_fil == NULL)
+    drive = inbuf[pos + 1] - '0';
+    if (drive < 0 || drive >= FLEX_DRIVES || (inbuf[pos + 2] != 0 && inbuf[pos + 2] != ' '))
     {
-      prtmsg("No disk image open. Usage: dskfile <file.dsk>\n");
+      prtmsg("Usage: dskfile [-drive] [file.dsk], drive 0-3\n");
       return;
     }
-    snprintf(line, sizeof(line), "Current image: %s  volume: %s%s\n", dsk_name,
-             dsk_label, dsk_readonly ? "  (read-only)" : "");
-    prtmsg(line);
-    snprintf(line, sizeof(line), "Tracks: 0-%d  Sectors/track: %d\n",
-             dsk_max_track, dsk_max_sector);
-    prtmsg(line);
-    if (flex_read_sector(0, 3, sir) == 0)
+    pos += 2;
+    ignblk();
+  }
+
+  if (inbuf[pos] == 0)
+  {
+    if (!given)
     {
-      free_sectors = sir[33] * 256 + sir[34];
-      snprintf(line, sizeof(line), "Free sectors: %d\n", free_sectors);
-      prtmsg(line);
+      for (drive = 0; drive < FLEX_DRIVES; drive++)
+        dsk_show(drive);
+      prtmsg("* = used by fcat, flist, fsave, sector ...\n");
+      return;
     }
-    return;
+  }
+  else
+  {
+    if (drive == 0)
+    {
+      prtmsg("Drive 0 is the RAM floppy, use drive 1-3\n");
+      return;
+    }
+    ret = flex_mount(drive, (char *)&inbuf[pos]);
+    if (ret != 0)
+    {
+      prtmsg(ret == -1 ? "The file does not exist\n" : "Not a FLEX disk image\n");
+      return;
+    }
   }
 
-  fp = fopen((char *)&inbuf[pos], "r+b");
-  dsk_readonly = 0;
-  if (fp == NULL)
-  {
-    fp = fopen((char *)&inbuf[pos], "rb");
-    dsk_readonly = 1;
-  }
-  if (fp == NULL)
-  {
-    prtmsg("The file does not exist\n");
-    return;
-  }
-
-  if (dsk_fil != NULL)
-    fclose(dsk_fil);
-  dsk_fil = fp;
-  strncpy(dsk_name, (char *)&inbuf[pos], sizeof(dsk_name) - 1);
-  dsk_name[sizeof(dsk_name) - 1] = '\0';
+  dsk_drive = drive;
   dsk_last_track = dsk_last_sector = -1;
   dsk_last_link_t = dsk_last_link_s = -1;
-
-  dsk_max_sector = 0;   /* track 0 offsets don't depend on this yet */
-  if (flex_read_sector(0, 3, sir) != 0)
-  {
-    prtmsg("Could not read System Information Record\n");
-    fclose(dsk_fil);
-    dsk_fil = NULL;
-    return;
-  }
-
-  dsk_max_track  = sir[38];
-  dsk_max_sector = sir[39];
-
-  flex_field_to_str(dsk_label, &sir[16], 11);
-
-  snprintf(line, sizeof(line), "Opened %s  volume: %s%s\n", dsk_name, dsk_label,
-           dsk_readonly ? "  (read-only)" : "");
-  prtmsg(line);
-  snprintf(line, sizeof(line), "Tracks: 0-%d  Sectors/track: %d\n",
-           dsk_max_track, dsk_max_sector);
-  prtmsg(line);
+  dsk_show(drive);
 }
 
 /*
@@ -4398,8 +4414,7 @@ static int flex_create_file(const byte *data, int32 total_bytes, const char *bas
   }
 
   /* Write the new directory entry. */
-  memcpy(&dirsec[dir_off],     base, 8);
-  memcpy(&dirsec[dir_off + 8], ext,  3);
+  flex_put_name(&dirsec[dir_off], base, ext);
   dirsec[dir_off + 11] = 0;
   dirsec[dir_off + 12] = 0;
   dirsec[dir_off + 13] = (byte)alloc_t[0];
@@ -4922,8 +4937,7 @@ void do_frename(void)
     prtmsg("Error reading directory sector\n");
     return;
   }
-  memcpy(&dirsec[dir_off],     newbase, 8);
-  memcpy(&dirsec[dir_off + 8], newext,  3);
+  flex_put_name(&dirsec[dir_off], newbase, newext);
   if (flex_write_sector(dir_t, dir_s, dirsec) != 0)
   {
     prtmsg("Error writing directory sector\n");
@@ -5305,7 +5319,10 @@ void do_help(void )
   if (strcmp(topic, "flex") == 0)
   {
     prtmsg("FLEX 6809 disk image commands:\n");
-    prtmsg("  dskfile [file.dsk]           - open a FLEX disk image, or show the current one\n");
+    prtmsg("  flex                         - boot FLEX 9 (MON or Ctrl-] returns to mgmon)\n");
+    prtmsg("    drive 0 is a RAM floppy, kept until mgmon exits. FLEX uses memory 0-DFFF\n");
+    prtmsg("  dskfile [-drive] [file.dsk]  - mount a FLEX disk image in drive 1, or -2, -3\n");
+    prtmsg("    (only -drive: select it for the commands below, 0 = RAM floppy; nothing: show all)\n");
     prtmsg("  fcat                         - list directory of open image\n");
     prtmsg("  flist  <name.ext>            - list a FLEX text file as text\n");
     prtmsg("  fget   <name.ext> [addr]     - load a FLEX file into memory\n");
@@ -5433,7 +5450,10 @@ void do_help(void )
   prtmsg("    (blank lines and lines starting with # ; or * are comments)\n");
   prtmsg("\n");
   prtmsg("FLEX 6809 disk image commands:\n");
-  prtmsg("  dskfile [file.dsk]           - open a FLEX disk image, or show the current one\n");
+  prtmsg("  flex                         - boot FLEX 9 (MON or Ctrl-] returns to mgmon)\n");
+  prtmsg("    drive 0 is a RAM floppy, kept until mgmon exits. FLEX uses memory 0-DFFF\n");
+  prtmsg("  dskfile [-drive] [file.dsk]  - mount a FLEX disk image in drive 1, or -2, -3\n");
+  prtmsg("    (only -drive: select it for the commands below, 0 = RAM floppy; nothing: show all)\n");
   prtmsg("  fcat                         - list directory of open image\n");
   prtmsg("  flist  <name.ext>            - list a FLEX text file as text\n");
   prtmsg("  fget   <name.ext> [addr]     - load a FLEX file into memory\n");

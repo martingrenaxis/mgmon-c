@@ -92,12 +92,15 @@ All commands can be abbreviated to any unambiguous prefix, and a literal
 
 ### FLEX 6809 disk images
 
-One `.dsk` image is "open" at a time (remembered across commands, not
-passed as an argument each time):
+`dskfile` holds up to four drives at once (remembered across commands, not
+passed as an argument each time): drive 0 is a built-in RAM floppy, drives
+1-3 are `.dsk` files you mount yourself. All the commands below operate on
+whichever drive is currently selected.
 
 | Command | Syntax | What it does |
 |---|---|---|
-| `dskfile` | `dskfile [file.dsk]` | Open a FLEX disk image, or show the currently open one. |
+| `flex` | `flex` | Boot FLEX 9 under the 6809 simulator. Drive 0 is a RAM floppy that's kept until mgmon exits (never written back to disk); drives 1-3 are `.dsk` files mounted with `dskfile`. `MON` (FLEX's own command) or Ctrl-`]` returns to mgmon. If FLEX is still resident in memory from an earlier `flex` (checked via a few bytes it wrote - driver stubs and the date patch), a second `flex` warm-starts instead of reloading/re-patching it. |
+| `dskfile` | `dskfile [-drive] [file.dsk]` | `dskfile <file.dsk>` mounts it in drive 1. `dskfile -<n> <file.dsk>` mounts it in drive <n> (1-3). `dskfile -<n>` alone selects drive <n> (0-3) as current. `dskfile` with no arguments shows all four drives, marking the current one. |
 | `fcat` | `fcat` | List the directory of the open image. |
 | `flist` | `flist <name.ext>` | List a FLEX text file as text. |
 | `fget` | `fget <name.ext> [addr]` | Load a FLEX file into memory. |
@@ -307,6 +310,8 @@ across sessions to `.mgmoncommands`):
 | `sim00.c` | An independent MC6800 instruction interpreter, used by `sim00`. |
 | `asm09.c` | The one-line assembler used by `ass`. |
 | `dis09.c` | The disassembler used by `dis`. |
+| `flex.c`, `flex.h` | FLEX 9 boot/console/disk support for the `flex` command - see above. |
+| `flex.s1`, `mg-flex.dsk` | The FLEX 9 boot image and its RAM-floppy disk (drive 0), baked into the binary as `flexdata.h` by the Makefile (`xxd -i`) so `flex` works from any directory. Replace either and run `make` to change what `flex` boots. |
 | `mgmon.h`, `typedef.h`, `asm09.h` | Shared declarations and type aliases. |
 | `s1.s09` | A sample 6809 assembly program (an S1-record receiver) meant to run on real 6809 hardware, not through this monitor. |
 | `system.dsk` | A sample FLEX disk image for exercising the `dskfile`/`fcat`/etc. commands. |

@@ -13,6 +13,7 @@
 #include "typedef.h"
 #include "mgmon.h"
 #include <stdio.h>
+#include "flex.h"
 #include <stdlib.h>
 #include <unistd.h>
 
@@ -73,7 +74,7 @@ static int pending_console_key;
 byte instadrm[0x100] = {1,0,0,1,1,0,1,1,1,1,1,0,1,1,1,1,
                         2,3,4,4,0,0,8,8,0,4,5,0,5,4,13,13,
                         12,12,12,12,12,12,12,12,12,12,12,12,12,12,12,12,
-                        6,6,6,6,9,9,9,9,0,4,4,4,4,4,0,4,
+                        6,6,6,6,9,9,9,9,5,4,4,4,4,4,0,4,
                         10,0,0,10,10,0,10,10,10,10,10,0,10,10,0,10,
                         11,0,0,11,11,0,11,11,11,11,11,0,11,11,0,11,
                         6,0,0,6,6,0,6,6,6,6,6,0,6,6,6,6,
@@ -133,6 +134,7 @@ byte instadrm[0x100] = {1,0,0,1,1,0,1,1,1,1,1,0,1,1,1,1,
        38       Load: X=filename (same terminator rule), Y=start addr -
                 reads the whole host file into mem[] from Y, then leaves
                 Y pointing at the last byte written
+       39       Host function for FLEX, number in the next byte - flex.c
 
         All other codes are both undefined and illegal.
 */
@@ -140,7 +142,7 @@ byte instadrm[0x100] = {1,0,0,1,1,0,1,1,1,1,1,0,1,1,1,1,
 byte instruc[0x100] = { 1,32,33,1,1,34,1,1,1,1,1,35,1,1,1,1,
                         10,11,29,30,38,37,13,14,36,15,16,0,17,18,19,20,
                         6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,
-                        12,12,12,12,8,9,8,9,0,21,22,23,24,25,0,26,
+                        12,12,12,12,8,9,8,9,39,21,22,23,24,25,0,26,
                         4,0,0,4,4,0,4,4,4,4,4,0,4,4,0,4,
                         5,0,0,5,5,0,5,5,5,5,5,0,5,5,0,5,
                         1,0,0,1,1,0,1,1,1,1,1,0,1,1,1,1,
@@ -576,6 +578,7 @@ void adrmode(void)
                     addr = ix[reg] + (ityp & 0x0F);
                   else
                     addr = ix[reg] - 0x10 + (ityp & 0x0F);
+                  addr &= 0xFFFF;
                 }
                 else
                 {
@@ -624,6 +627,7 @@ void adrmode(void)
                              pc += 2;
                              break;
                   }
+                  addr &= 0xFFFF;       /* ix + offset can leave the 64K */
                   if((ityp & 0x10) == 0x10)
                   {
                     ixslask = mem[addr] * 0x100 + mem[addr + 1];
@@ -1142,6 +1146,11 @@ void do_run(void)
         prtmsg("Break (ESC)\n");
       }
     }
+    else if (flex_running)      /* FLEX uses ESC itself, Ctrl-] stops it */
+    {
+      if ((++escchk & 0x3FFF) == 0)
+        flex_poll();
+    }
     /* Preserve ordinary input intercepted by the periodic Escape poll. */
     else if (((++escchk) & 0x7F) == 0 && !pending_console_key)
     {
@@ -1378,6 +1387,8 @@ void do_run(void)
                  break;
 /*lod*/ case 38: pseudo_load();
                  break;
+/*hst*/ case 39: flex_hostfn(mem[pc++]);
+                 break;
     }
     if (mode_p)
        if (pc == break_pc)
@@ -1390,6 +1401,7 @@ void do_run(void)
            bryt = 39;
   }
   bryt = 0;
+  flex_running = 0;
 
   term_set_icrnl(1);
 }
